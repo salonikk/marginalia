@@ -1,46 +1,47 @@
 import re
 from pathlib import Path
 
-from marginalia.ingest.chunking import MAX_CHARS, Section, build_chunks
+from marginalia.ingest.chunking import (
+    MAX_CHARS,
+    Headings,
+    Section,
+    build_chunks,
+    heading_path,
+    push_heading,
+)
 from marginalia.models import Chunk
 
-HEADING = re.compile(r"(#{1,6})\s+(.*)")
-FENCE = "```"
+# Optional closing hashes, as in "## Setup ##", are not part of the heading.
+HEADING = re.compile(r"(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
+FENCES = ("```", "~~~")
 
 
-def _find_title(lines: list[str], source: str) -> str:
-    in_code = False
-    for line in lines:
-        if line.startswith(FENCE):
-            in_code = not in_code
-            continue
-        m = HEADING.match(line)
-        if not in_code and m and len(m.group(1)) == 1:
-            return m.group(2).strip()
-    return Path(source).stem
-
-
-def _sections(lines: list[str]) -> list[Section]:
+def _parse(lines: list[str]) -> tuple[str | None, list[Section]]:
+    """Return the first level-1 heading and the sections under each heading."""
+    title: str | None = None
     sections: list[Section] = []
-    headings: list[str] = []
+    headings: Headings = []
     body: list[str] = []
-    in_code = False
+    fence: str | None = None  # the marker that opened the current code block
     for line in lines:
-        if line.startswith(FENCE):
-            in_code = not in_code
-        m = None if in_code else HEADING.match(line)
+        if fence is None and line.startswith(FENCES):
+            fence = line[:3]
+        elif fence is not None and line.startswith(fence):
+            fence = None
+        m = None if fence else HEADING.match(line)
         if m:
-            sections.append(Section(tuple(headings), "\n".join(body)))
+            sections.append(Section(heading_path(headings), "\n".join(body)))
             body = []
-            level = len(m.group(1))
-            headings = headings[: level - 1] + [m.group(2).strip()]
+            level, name = len(m.group(1)), m.group(2)
+            if level == 1 and title is None:
+                title = name
+            headings = push_heading(headings, level, name)
         else:
             body.append(line)
-    sections.append(Section(tuple(headings), "\n".join(body)))
-    return sections
+    sections.append(Section(heading_path(headings), "\n".join(body)))
+    return title, sections
 
 
 def chunk_markdown(text: str, source: str, max_chars: int = MAX_CHARS) -> list[Chunk]:
-    lines = text.splitlines()
-    title = _find_title(lines, source)
-    return build_chunks(_sections(lines), source, "markdown", title, max_chars)
+    title, sections = _parse(text.removeprefix("\ufeff").splitlines())
+    return build_chunks(sections, source, "markdown", title or Path(source).stem, max_chars)

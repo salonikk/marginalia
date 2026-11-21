@@ -83,3 +83,36 @@ def test_long_section_is_split():
     chunks = chunk_html(html, source="a.html", max_chars=25)
 
     assert len(chunks) == 2
+
+
+def test_article_header_keeps_title_and_heading():
+    html = (
+        "<title>Site | Post</title><header>Site nav</header>"
+        "<article><header><h1>Real Title</h1></header><p>Body.</p></article>"
+    )
+
+    chunks = chunk_html(html, source="a.html")
+
+    assert chunks[0].title == "Real Title"
+    assert chunks[0].heading_path == ("Real Title",)
+
+
+def test_br_separates_words():
+    chunks = chunk_html("<p>one<br>two</p>", source="a.html")
+
+    assert chunks[0].text == "one two"
+
+
+def test_heading_inside_list_starts_a_section():
+    chunks = chunk_html("<ul><li><h2>Sub</h2></li></ul><p>Body.</p>", source="a.html")
+
+    assert chunks[0].heading_path == ("Sub",)
+    assert chunks[0].text == "Body."
+
+
+def test_text_after_heading_inside_list_goes_to_new_section():
+    html = "<h2>Intro</h2><p>a</p><ul><li><!-- note --><h2>Sub</h2><p>Detail</p></li></ul>"
+
+    chunks = chunk_html(html, source="a.html")
+
+    assert [(c.heading_path, c.text) for c in chunks] == [(("Intro",), "a"), (("Sub",), "Detail")]

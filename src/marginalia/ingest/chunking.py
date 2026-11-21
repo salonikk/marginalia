@@ -14,6 +14,18 @@ class Section(NamedTuple):
     page: int | None = None
 
 
+Headings = list[tuple[int, str]]  # (level, name), levels strictly increasing
+
+
+def push_heading(headings: Headings, level: int, name: str) -> Headings:
+    """Close headings at this level or deeper, then open the new one."""
+    return [h for h in headings if h[0] < level] + [(level, name)]
+
+
+def heading_path(headings: Headings) -> tuple[str, ...]:
+    return tuple(name for _, name in headings)
+
+
 def _pack(parts: list[str], sep: str, max_chars: int) -> list[str]:
     """Greedily join parts with sep into pieces of at most max_chars."""
     pieces: list[str] = []

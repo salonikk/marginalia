@@ -15,3 +15,9 @@ The HTML loader takes text from `<article>`, then `<main>`, then `<body>`, and d
 ## PDFs are chunked page by page
 
 Each PDF page is its own section, so a chunk never spans two pages and citations can name an exact page. Extracted PDF text has hard line wraps and no reliable paragraph breaks, so all whitespace is collapsed to single spaces. Scanned PDFs have no text layer and produce no chunks. OCR is out of scope.
+
+## Known ingestion limitations
+
+- HTML is parsed with Python's built-in `html.parser`, which handles unclosed tags such as `<p>one<p>two` differently from browsers. Pages saved from a browser are well-formed, so `lxml` is not added for now.
+- HTML text is collected from `p`, `li`, `pre` and `blockquote`. Text placed directly in a `div`, `td` or `figcaption` is skipped.
+- A single word longer than the chunk limit stays whole, so that chunk exceeds the limit.

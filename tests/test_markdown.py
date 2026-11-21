@@ -115,3 +115,35 @@ def test_ordinals_continue_across_split_pieces():
     assert [c.ordinal for c in chunks] == [0, 1, 2]
     assert [c.id for c in chunks] == ["a.md#0", "a.md#1", "a.md#2"]
     assert chunks[2].heading_path == ("A", "B")
+
+
+def test_bom_closing_hashes_and_tilde_fences():
+    text = "\ufeff# Title ##\n\n~~~\n# not a heading\n~~~\n"
+
+    chunks = chunk_markdown(text, source="a.md")
+
+    assert chunks[0].title == "Title"
+    assert chunks[0].heading_path == ("Title",)
+    assert "# not a heading" in chunks[0].text
+
+
+def test_hashtags_and_seven_hashes_are_body_text():
+    chunks = chunk_markdown("# T\n\n#idea\n####### seven\n", source="a.md")
+
+    assert chunks[0].text == "#idea\n####### seven"
+
+
+def test_other_fence_marker_inside_code_block_does_not_close_it():
+    text = "# T\n\n```\n~~~\n# not a heading\n```\nafter\n"
+
+    chunks = chunk_markdown(text, source="a.md")
+
+    assert [c.heading_path for c in chunks] == [("T",)]
+
+
+def test_skipped_heading_levels_nest_by_level():
+    text = "## A\n\nx\n\n## B\n\ny\n\n#### Deep\n\nz\n\n### Mid\n\nw\n"
+
+    chunks = chunk_markdown(text, source="a.md")
+
+    assert [c.heading_path for c in chunks] == [("A",), ("B",), ("B", "Deep"), ("B", "Mid")]

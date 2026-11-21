@@ -72,3 +72,11 @@ def test_long_page_splits_without_crossing_pages():
     assert {c.page for c in chunks[:-1]} == {1}
     assert chunks[-1].page == 2
     assert chunks[-1].text == "Short."
+
+
+def test_page_without_text_layer_makes_no_chunk(monkeypatch):
+    from pypdf import PageObject
+
+    monkeypatch.setattr(PageObject, "extract_text", lambda self: None)
+
+    assert chunk_pdf(make_pdf([["Hidden."]]), source="a.pdf") == []
