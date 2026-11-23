@@ -21,3 +21,4 @@ Each PDF page is its own section, so a chunk never spans two pages and citations
 - HTML is parsed with Python's built-in `html.parser`, which handles unclosed tags such as `<p>one<p>two` differently from browsers. Pages saved from a browser are well-formed, so `lxml` is not added for now.
 - HTML text is collected from `p`, `li`, `pre` and `blockquote`. Text placed directly in a `div`, `td` or `figcaption` is skipped.
 - A single word longer than the chunk limit stays whole, so that chunk exceeds the limit.
+- Folder ingestion does not follow symlinked folders. Symlinked files are read.
