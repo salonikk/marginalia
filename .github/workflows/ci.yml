@@ -5,6 +5,21 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: marginalia
+          POSTGRES_PASSWORD: marginalia
+          POSTGRES_DB: marginalia_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U marginalia"
+          --health-interval 2s
+          --health-retries 15
+    env:
+      MARGINALIA_REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -12,6 +27,13 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: pyproject.toml
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-bge-small-en-v1.5
+      # CPU-only torch avoids a multi-gigabyte CUDA download.
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e ".[dev]"
       - run: ruff check .
+      - run: ruff format --check .
       - run: pytest
