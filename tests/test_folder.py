@@ -1,9 +1,8 @@
 import logging
 from pathlib import Path
 
-from pdf_helpers import make_pdf
-
 from marginalia.ingest.folder import ingest_folder
+from pdf_helpers import make_pdf
 
 
 def write(root: Path, rel: str, content: str | bytes) -> None:
