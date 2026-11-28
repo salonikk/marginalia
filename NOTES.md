@@ -22,3 +22,27 @@ Each PDF page is its own section, so a chunk never spans two pages and citations
 - HTML text is collected from `p`, `li`, `pre` and `blockquote`. Text placed directly in a `div`, `td` or `figcaption` is skipped.
 - A single word longer than the chunk limit stays whole, so that chunk exceeds the limit.
 - Folder ingestion does not follow symlinked folders. Symlinked files are read.
+
+## Embeddings are stored in Postgres with pgvector
+
+Chunks and their embeddings live in one Postgres table, so search filters are plain SQL `WHERE` clauses on the same rows. A dedicated vector database such as Qdrant or Pinecone scales further, but it is a second datastore to run and keep in sync with the metadata. At a personal-notes scale of thousands of chunks, Postgres is enough.
+
+## Only the chunk text is embedded
+
+The embedding is computed from the chunk text alone. Prepending the title and heading path would help short chunks whose meaning depends on their section, but it also pulls every chunk in a file toward the same vector. This can be revisited with the retrieval eval in milestone 4.
+
+## The vector dimension is fixed at 384
+
+The schema stores `vector(384)`, which matches bge-small-en-v1.5. Vectors from different models are not comparable, so a model with a different dimension is rejected with a clear message rather than silently mixed in. Switching models means changing the schema and re-indexing everything.
+
+## Re-indexing replaces the whole index in one transaction
+
+`marginalia index` embeds every chunk first, then deletes the old rows and inserts the new ones inside one transaction. A crash during embedding or inserting leaves the previous index untouched. Re-embedding everything is wasteful for large folders. Incremental indexing by file hash is a later improvement.
+
+## Chunks over the model's token limit are warned about, not split
+
+bge-small reads at most 512 tokens and silently ignores the rest. Chunks are still sized in characters, so `marginalia index` logs a warning for any chunk over the limit. Token-based chunking at 400 tokens comes in milestone 4.
+
+## The database runs on port 5433
+
+Docker maps Postgres to port 5433 so it never collides with another local Postgres on the default 5432.

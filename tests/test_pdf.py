@@ -1,6 +1,5 @@
-from pdf_helpers import make_pdf
-
 from marginalia.ingest.pdf import chunk_pdf
+from pdf_helpers import make_pdf
 
 
 def test_one_chunk_per_short_page_with_page_numbers():
