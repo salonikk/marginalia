@@ -54,3 +54,11 @@ HNSW (m = 16, ef_construction = 64, ef_search = 40) answers nearest-neighbor que
 ## Folder filters are prefixes on the source path
 
 `--prefix notes/training` becomes `source LIKE 'notes/training/%'`, using a `text_pattern_ops` index. A trailing slash is added so a folder never matches its siblings, `%` and `_` in the value are escaped, and paths that start with `/` or contain a `..` segment are rejected. Filter values are always bound parameters.
+
+## BM25 is written from scratch and rebuilt per query
+
+Keyword search loads the filtered chunks from Postgres and builds an in-memory BM25 index (k1 = 1.5, b = 0.75) for each query. Because the index is built over the filtered set, IDF and average length come from the chunks the user is searching, not the whole corpus. Building the index dominates the cost: about 1 ms at 30 chunks, 50 ms at 1,000 and 7.6 s at 100,000, while the search itself stays under 2 ms. Each CLI run is a new process, so an in-memory cache would not survive between queries anyway. The scaling path is to write a postings table (term, chunk id, count) and chunk lengths at index time, so a query reads only the rows for its terms. IDF then comes from the whole corpus rather than the filtered set, as in Elasticsearch. The agent in milestone 5 will cache the index in memory for repeated searches within one question.
+
+## The tokenizer keeps digits
+
+Text is lowercased and split into runs of letters and digits, so "2027" and "DHPP" are searchable. There is no stemming or stop-word list, so "vaccine" does not match "vaccines". The embedding side covers those paraphrases, and hybrid search in MG-4 combines the two.
