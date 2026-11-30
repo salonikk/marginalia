@@ -62,3 +62,9 @@ Keyword search loads the filtered chunks from Postgres and builds an in-memory B
 ## The tokenizer keeps digits
 
 Text is lowercased and split into runs of letters and digits, so "2027" and "DHPP" are searchable. There is no stemming or stop-word list, so "vaccine" does not match "vaccines". The embedding side covers those paraphrases, and hybrid search in MG-4 combines the two.
+
+## Hybrid search merges the two rankings with Reciprocal Rank Fusion
+
+BM25 scores have no upper bound and cosine similarities sit between 0 and 1, so adding them would let BM25 dominate, and rescaling breaks on outliers and drifts between queries. RRF ignores scores and gives each chunk 1 / (60 + rank) from every list it appears in. It needs no tuning, but it rewards agreement between the methods and cannot tell which one to trust for a given query. For "puppy tugs hard during strolls", vector search ranks the leash-walking note first, yet chunks that match the word "puppy" in both lists push it to fifth. The retrieval eval in milestone 4 measures how often this happens and whether weighted fusion would do better.
+
+Each method contributes max(20, k) candidates. Fusing more than k lets a chunk ranked second by both methods beat one ranked first by only one, and the k floor keeps a large `-k` filled.

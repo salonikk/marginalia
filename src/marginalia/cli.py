@@ -24,6 +24,7 @@ from marginalia.models import Chunk, DocType
 from marginalia.retrieval.bm25 import BM25Index
 from marginalia.retrieval.chunks import load_chunks
 from marginalia.retrieval.filters import SearchFilters
+from marginalia.retrieval.hybrid import SearchHit, hybrid_search
 from marginalia.retrieval.vector import vector_search
 
 make_embedder = SentenceTransformerEmbedder
@@ -58,29 +59,40 @@ def _index(folder: Path) -> int:
     return 0
 
 
-def _show_hit(rank: int, chunk: Chunk, score: float) -> None:
+def _show_hit(rank: int, chunk: Chunk, score: str, ranks: str = "") -> None:
     location = " > ".join([chunk.source, *chunk.heading_path])
     preview = " ".join(chunk.text.split())[:120]
-    print(f"{rank}  {score:.2f}  {location}")
+    print(f"{rank}  {score}  {location}{ranks}")
     print(f"   {preview}")
+
+
+def _ranks(hit: SearchHit) -> str:
+    bm25 = f"#{hit.bm25_rank}" if hit.bm25_rank else "-"
+    vector = f"#{hit.vector_rank}" if hit.vector_rank else "-"
+    return f"  [bm25 {bm25}, vec {vector}]"
 
 
 def _search(query: str, mode: str, filters: SearchFilters, k: int) -> int:
     with connect(config.DATABASE_URL) as conn:
+        # Check the database before the slow model load.
+        check_schema(conn, SCHEMA_DIM)
+        require_chunks(conn)
         if mode == "bm25":
-            # BM25 needs no embeddings, so skip loading the model.
-            check_schema(conn, SCHEMA_DIM)
-            require_chunks(conn)
             hits = BM25Index(load_chunks(conn, filters)).search(query, k)
+            lines = [(chunk, f"{score:.2f}", "") for chunk, score in hits]
         else:
             embedder = make_embedder()
             check_schema(conn, embedder.dim)
-            require_chunks(conn)
-            hits = vector_search(conn, embedder.embed_query(query), filters, k)
-    if not hits:
+            if mode == "vector":
+                hits = vector_search(conn, embedder.embed_query(query), filters, k)
+                lines = [(chunk, f"{score:.2f}", "") for chunk, score in hits]
+            else:
+                fused = hybrid_search(conn, embedder, query, filters, k)
+                lines = [(hit.chunk, f"{hit.score:.4f}", _ranks(hit)) for hit in fused]
+    if not lines:
         print("No results")
-    for rank, (chunk, score) in enumerate(hits, start=1):
-        _show_hit(rank, chunk, score)
+    for rank, line in enumerate(lines, start=1):
+        _show_hit(rank, *line)
     return 0
 
 
@@ -107,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     index.add_argument("folder", type=Path)
     search = commands.add_parser("search", help="find the notes that best match a query")
     search.add_argument("query")
-    search.add_argument("--mode", choices=["vector", "bm25"], default="vector")
+    search.add_argument("--mode", choices=["hybrid", "vector", "bm25"], default="hybrid")
     search.add_argument(
         "--type",
         dest="doc_types",
