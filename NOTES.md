@@ -68,3 +68,11 @@ Text is lowercased and split into runs of letters and digits, so "2027" and "DHP
 BM25 scores have no upper bound and cosine similarities sit between 0 and 1, so adding them would let BM25 dominate, and rescaling breaks on outliers and drifts between queries. RRF ignores scores and gives each chunk 1 / (60 + rank) from every list it appears in. It needs no tuning, but it rewards agreement between the methods and cannot tell which one to trust for a given query. For "puppy tugs hard during strolls", vector search ranks the leash-walking note first, yet chunks that match the word "puppy" in both lists push it to fifth. The retrieval eval in milestone 4 measures how often this happens and whether weighted fusion would do better.
 
 Each method contributes max(20, k) candidates. Fusing more than k lets a chunk ranked second by both methods beat one ranked first by only one, and the k floor keeps a large `-k` filled.
+
+## Answers use structured outputs plus citation validators
+
+`marginalia ask` sends the `Answer` JSON schema with the request, so the API's constrained decoding guarantees the reply parses and has the right fields. Constrained decoding cannot check meaning, so Pydantic validators receive the retrieved chunks as validation context and reject any citation whose chunk was not retrieved or whose quote is not in that chunk word for word. Quotes are compared after collapsing whitespace and must be at least 10 characters, so a single common word cannot pass as evidence. Matching is case-sensitive and does not require whole-word boundaries.
+
+A reply that fails validation, is cut off, or is refused shows the top 3 sources instead of the answer, so unverified text is never printed. The next ticket adds repair attempts before that fallback. A question with no matching chunks returns "not found" without a model call, and the Anthropic client is only created when there is something to ask.
+
+Chunks go into the prompt inside `<chunk>` tags, the system prompt says their text is data, and a closing tag inside a note is neutralized so it cannot end its chunk early. This is a baseline only. Prompt-injection guardrails come in milestone 9.
