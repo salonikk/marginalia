@@ -46,3 +46,11 @@ bge-small reads at most 512 tokens and silently ignores the rest. Chunks are sti
 ## The database runs on port 5433
 
 Docker maps Postgres to port 5433 so it never collides with another local Postgres on the default 5432.
+
+## Vector search uses an HNSW index with iterative scans
+
+HNSW (m = 16, ef_construction = 64, ef_search = 40) answers nearest-neighbor queries without comparing the query to every chunk, at the cost of occasionally missing a true neighbor. Filters are SQL `WHERE` clauses, and a selective filter can leave the first batch of HNSW candidates with fewer than k matches. pgvector 0.8's `hnsw.iterative_scan = relaxed_order` keeps scanning until k rows pass, and an outer query re-sorts the slightly out-of-order rows. At the current size of tens of chunks, an exact scan would be just as fast. The index is there so the design holds at hundreds of thousands of chunks.
+
+## Folder filters are prefixes on the source path
+
+`--prefix notes/training` becomes `source LIKE 'notes/training/%'`, using a `text_pattern_ops` index. A trailing slash is added so a folder never matches its siblings, `%` and `_` in the value are escaped, and paths that start with `/` or contain a `..` segment are rejected. Filter values are always bound parameters.
