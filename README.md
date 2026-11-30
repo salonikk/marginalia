@@ -11,7 +11,7 @@ A command-line tool that searches your notes, saved articles and PDFs by meaning
 - **Keyword search.** BM25 is written from scratch (k1 = 1.5, b = 0.75) over a tokenizer that keeps letters and digits, so exact terms like `DHPP` and `2027` are found.
 - **Hybrid search.** The default mode merges keyword and meaning results with Reciprocal Rank Fusion. Each result shows its rank from both methods, such as `[bm25 #1, vec #3]`, so you can see why it surfaced. `--mode bm25` and `--mode vector` run one method alone.
 - **Safe filters.** Filter values are always bound parameters. `LIKE` wildcards are escaped, and absolute paths and `..` segments are rejected.
-- **Tests and CI.** pytest covers ingestion, storage, search and the CLI against a real pgvector database. CI runs the same tests plus `ruff`. Locally, the database tests are skipped unless `docker compose up -d` is running.
+- **Tests and CI.** pytest covers ingestion, storage, search and the CLI against a real pgvector database, plus end-to-end tests that index the sample notes and search them in every mode. CI runs the same tests plus `ruff`. Locally, the database tests are skipped unless `docker compose up -d` is running.
 
 ## Quick start
 
