@@ -10,6 +10,7 @@ A command-line tool that searches your notes, saved articles and PDFs by meaning
 - **Search by meaning.** An HNSW index answers nearest-neighbor queries. Results can be filtered by document type and folder in SQL, and pgvector's iterative scan keeps selective filters from returning fewer results than asked for.
 - **Keyword search.** BM25 is written from scratch (k1 = 1.5, b = 0.75) over a tokenizer that keeps letters and digits, so exact terms like `DHPP` and `2027` are found.
 - **Hybrid search.** The default mode merges keyword and meaning results with Reciprocal Rank Fusion. Each result shows its rank from both methods, such as `[bm25 #1, vec #3]`, so you can see why it surfaced. `--mode bm25` and `--mode vector` run one method alone.
+- **Grounded answers.** `marginalia ask` answers from the top hybrid search results with Claude Haiku. Structured outputs constrain the reply to a Pydantic schema, and validators check that every citation names a retrieved chunk and quotes it word for word. A reply that fails validation shows a sources-only fallback, never unverified text. A question with no matching notes is answered "not found" without calling the model.
 - **Safe filters.** Filter values are always bound parameters. `LIKE` wildcards are escaped, and absolute paths and `..` segments are rejected.
 - **Tests and CI.** pytest covers ingestion, storage, search and the CLI against a real pgvector database, plus end-to-end tests that index the sample notes and search them in every mode. CI runs the same tests plus `ruff`. Locally, the database tests are skipped unless `docker compose up -d` is running.
 
@@ -26,6 +27,8 @@ marginalia index samples
 marginalia search DHPP
 marginalia search "how do dogs read people" --type pdf
 marginalia search "vaccines" --prefix notes/health/ --mode vector
+export ANTHROPIC_API_KEY=...
+marginalia ask "When is Biscuit's next rabies booster due?" --verbose
 ```
 
 The first run downloads the embedding model, about 130 MB. Postgres listens on port 5433, so it doesn't collide with a local Postgres on 5432.
@@ -41,13 +44,15 @@ notes folder
   -> Postgres + pgvector: one chunks table, HNSW index on the embedding
   -> search: BM25 over the filtered chunks + nearest neighbors by cosine distance,
      merged by Reciprocal Rank Fusion, with the same SQL filters on both
+  -> ask: top chunks in <chunk> tags -> Claude with the Answer JSON schema
+     -> Pydantic validates citations against the retrieved chunks -> answer or fallback
 ```
 
 Design decisions and their tradeoffs are in [NOTES.md](NOTES.md).
 
 ## Roadmap
 
-1. **Grounded answers.** `marginalia ask` sends the top chunks to Claude and validates the reply with Pydantic. Every citation must quote a retrieved chunk word for word. Invalid replies get up to two repair attempts, then a sources-only fallback.
+1. **Answer repair.** Replies that fail validation are sent back to the model with the errors, up to two repair attempts before the fallback.
 2. **Retrieval evals.** A larger corpus, token-based chunking, and a golden question set scored with recall@k and MRR.
 3. **Agent harness.** A custom loop that can rewrite the query, search again, answer or refuse, with a step limit, a token budget and a trace of every step.
 4. **Answer evals.** Reference answers scored by an LLM judge.
@@ -57,4 +62,4 @@ Design decisions and their tradeoffs are in [NOTES.md](NOTES.md).
 
 ## Stack
 
-Python 3.11, Postgres 17 with pgvector, psycopg 3, sentence-transformers, Pydantic, pytest, ruff, GitHub Actions.
+Python 3.11, Postgres 17 with pgvector, psycopg 3, sentence-transformers, the Anthropic SDK, Pydantic, pytest, ruff, GitHub Actions.

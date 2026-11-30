@@ -23,3 +23,22 @@ class FakeEmbedder:
 
     def count_tokens(self, text: str) -> int:
         return len(text.split())
+
+
+class FakeLLM:
+    """Returns scripted replies in order and records every call."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def complete(self, system, messages, schema=None, max_tokens=2000):
+        from marginalia.llm import LLMResponse
+
+        self.calls.append({"system": system, "messages": messages, "schema": schema})
+        reply = self.replies.pop(0)
+        if isinstance(reply, LLMResponse):
+            return reply
+        return LLMResponse(
+            text=reply, model="fake", input_tokens=100, output_tokens=20, stop_reason="end_turn"
+        )

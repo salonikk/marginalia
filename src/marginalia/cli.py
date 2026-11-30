@@ -9,6 +9,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from marginalia import config
+from marginalia.answer.generate import AskResult, answer_question
 from marginalia.db import (
     SCHEMA_DIM,
     DatabaseError,
@@ -20,6 +21,8 @@ from marginalia.db import (
 from marginalia.embed import EmbedderError, SentenceTransformerEmbedder
 from marginalia.index import index_folder
 from marginalia.ingest.folder import ingest_folder
+from marginalia.llm import LLMError
+from marginalia.llm.anthropic_client import AnthropicClient
 from marginalia.models import Chunk, DocType
 from marginalia.retrieval.bm25 import BM25Index
 from marginalia.retrieval.chunks import load_chunks
@@ -28,6 +31,7 @@ from marginalia.retrieval.hybrid import SearchHit, hybrid_search
 from marginalia.retrieval.vector import vector_search
 
 make_embedder = SentenceTransformerEmbedder
+make_llm = AnthropicClient
 
 
 def _ingest(folder: Path) -> int:
@@ -59,10 +63,13 @@ def _index(folder: Path) -> int:
     return 0
 
 
+def _location(chunk: Chunk) -> str:
+    return " > ".join([chunk.source, *chunk.heading_path])
+
+
 def _show_hit(rank: int, chunk: Chunk, score: str, ranks: str = "") -> None:
-    location = " > ".join([chunk.source, *chunk.heading_path])
     preview = " ".join(chunk.text.split())[:120]
-    print(f"{rank}  {score}  {location}{ranks}")
+    print(f"{rank}  {score}  {_location(chunk)}{ranks}")
     print(f"   {preview}")
 
 
@@ -93,6 +100,41 @@ def _search(query: str, mode: str, filters: SearchFilters, k: int) -> int:
         print("No results")
     for rank, line in enumerate(lines, start=1):
         _show_hit(rank, *line)
+    return 0
+
+
+def _show_answer(result: AskResult, verbose: bool) -> None:
+    if result.answer is None:
+        print("I couldn't produce a verified answer. These sources may help:")
+        for chunk in result.fallback_sources:
+            print(f"- {_location(chunk)}")
+    else:
+        print(result.answer.answer)
+        if result.answer.citations:
+            chunks = {chunk.id: chunk for chunk in result.chunks}
+            print("\nSources:")
+            for n, citation in enumerate(result.answer.citations, start=1):
+                print(f"[{n}] {_location(chunks[citation.chunk_id])}")
+                print(f'    "{citation.quote}"')
+    if verbose:
+        print(
+            f"\nattempts: {result.attempts}, tokens: {result.input_tokens} in"
+            f" / {result.output_tokens} out"
+        )
+        for error in result.validation_errors:
+            print(f"invalid: {error}")
+
+
+def _ask(question: str, filters: SearchFilters, k: int, verbose: bool) -> int:
+    with connect(config.DATABASE_URL) as conn:
+        check_schema(conn, SCHEMA_DIM)
+        require_chunks(conn)
+        embedder = make_embedder()
+        check_schema(conn, embedder.dim)
+        chunks = [hit.chunk for hit in hybrid_search(conn, embedder, question, filters, k)]
+    # The client is made only when there is something to ask, so "not found" needs no key.
+    result = answer_question(make_llm() if chunks else None, question, chunks)
+    _show_answer(result, verbose)
     return 0
 
 
@@ -130,11 +172,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     search.add_argument("--prefix", help="only notes under this folder, like notes/training/")
     search.add_argument("-k", type=_positive, default=5, help="number of results")
+    ask = commands.add_parser("ask", help="answer a question from your notes with citations")
+    ask.add_argument("question")
+    ask.add_argument(
+        "--type",
+        dest="doc_types",
+        action="append",
+        choices=typing.get_args(DocType),
+        default=[],
+        help="only this document type; repeat for several",
+    )
+    ask.add_argument("--prefix", help="only notes under this folder, like notes/training/")
+    ask.add_argument("-k", type=_positive, default=5, help="number of chunks to answer from")
+    ask.add_argument("--verbose", action="store_true", help="show attempts, tokens and errors")
 
     args = parser.parse_args(argv)
     if args.command in ("ingest", "index") and not args.folder.is_dir():
         parser.error(f"{args.folder} is not a folder")
-    if args.command == "search":
+    if args.command in ("search", "ask"):
         try:
             filters = SearchFilters(doc_types=args.doc_types, source_prefix=args.prefix)
         except ValidationError as e:
@@ -146,7 +201,9 @@ def main(argv: list[str] | None = None) -> int:
             return _db_init()
         if args.command == "search":
             return _search(args.query, args.mode, filters, args.k)
+        if args.command == "ask":
+            return _ask(args.question, filters, args.k, args.verbose)
         return _index(args.folder)
-    except (DatabaseError, EmbedderError) as e:
+    except (DatabaseError, EmbedderError, LLMError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
