@@ -9,11 +9,20 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from marginalia import config
-from marginalia.db import DatabaseError, check_schema, connect, init_schema, require_chunks
+from marginalia.db import (
+    SCHEMA_DIM,
+    DatabaseError,
+    check_schema,
+    connect,
+    init_schema,
+    require_chunks,
+)
 from marginalia.embed import EmbedderError, SentenceTransformerEmbedder
 from marginalia.index import index_folder
 from marginalia.ingest.folder import ingest_folder
 from marginalia.models import Chunk, DocType
+from marginalia.retrieval.bm25 import BM25Index
+from marginalia.retrieval.chunks import load_chunks
 from marginalia.retrieval.filters import SearchFilters
 from marginalia.retrieval.vector import vector_search
 
@@ -56,12 +65,18 @@ def _show_hit(rank: int, chunk: Chunk, score: float) -> None:
     print(f"   {preview}")
 
 
-def _search(query: str, filters: SearchFilters, k: int) -> int:
+def _search(query: str, mode: str, filters: SearchFilters, k: int) -> int:
     with connect(config.DATABASE_URL) as conn:
-        embedder = make_embedder()
-        check_schema(conn, embedder.dim)
-        require_chunks(conn)
-        hits = vector_search(conn, embedder.embed_query(query), filters, k)
+        if mode == "bm25":
+            # BM25 needs no embeddings, so skip loading the model.
+            check_schema(conn, SCHEMA_DIM)
+            require_chunks(conn)
+            hits = BM25Index(load_chunks(conn, filters)).search(query, k)
+        else:
+            embedder = make_embedder()
+            check_schema(conn, embedder.dim)
+            require_chunks(conn)
+            hits = vector_search(conn, embedder.embed_query(query), filters, k)
     if not hits:
         print("No results")
     for rank, (chunk, score) in enumerate(hits, start=1):
@@ -92,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     index.add_argument("folder", type=Path)
     search = commands.add_parser("search", help="find the notes that best match a query")
     search.add_argument("query")
-    search.add_argument("--mode", choices=["vector"], default="vector")
+    search.add_argument("--mode", choices=["vector", "bm25"], default="vector")
     search.add_argument(
         "--type",
         dest="doc_types",
@@ -118,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "db":
             return _db_init()
         if args.command == "search":
-            return _search(args.query, filters, args.k)
+            return _search(args.query, args.mode, filters, args.k)
         return _index(args.folder)
     except (DatabaseError, EmbedderError) as e:
         print(f"error: {e}", file=sys.stderr)
