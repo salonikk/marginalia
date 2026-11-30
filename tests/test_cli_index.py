@@ -1,16 +1,8 @@
 import pytest
 
-from db_helpers import TEST_DATABASE_URL
 from fakes import FakeEmbedder
 from marginalia import cli, config
 from marginalia.embed import EmbedderError
-
-
-@pytest.fixture
-def cli_db(empty_db, monkeypatch):
-    monkeypatch.setattr(config, "DATABASE_URL", TEST_DATABASE_URL)
-    monkeypatch.setattr(cli, "make_embedder", FakeEmbedder)
-    return empty_db
 
 
 def test_db_init_reports_ready(cli_db, capsys):

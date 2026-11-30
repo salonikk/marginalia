@@ -3,6 +3,8 @@ import os
 import pytest
 
 from db_helpers import TEST_DATABASE_URL
+from fakes import FakeEmbedder
+from marginalia import cli, config
 from marginalia.db import DatabaseError, connect, init_schema
 
 
@@ -24,4 +26,12 @@ def empty_db():
 def db(empty_db):
     """A connection to the test database with an empty chunks table."""
     init_schema(empty_db, 384)
+    return empty_db
+
+
+@pytest.fixture
+def cli_db(empty_db, monkeypatch):
+    """The CLI pointed at the test database with the fake embedder."""
+    monkeypatch.setattr(config, "DATABASE_URL", TEST_DATABASE_URL)
+    monkeypatch.setattr(cli, "make_embedder", FakeEmbedder)
     return empty_db

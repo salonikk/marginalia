@@ -1,14 +1,21 @@
 import argparse
 import logging
+import os
 import sys
+import typing
 from collections import Counter
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from marginalia import config
-from marginalia.db import DatabaseError, check_schema, connect, init_schema
+from marginalia.db import DatabaseError, check_schema, connect, init_schema, require_chunks
 from marginalia.embed import EmbedderError, SentenceTransformerEmbedder
 from marginalia.index import index_folder
 from marginalia.ingest.folder import ingest_folder
+from marginalia.models import Chunk, DocType
+from marginalia.retrieval.filters import SearchFilters
+from marginalia.retrieval.vector import vector_search
 
 make_embedder = SentenceTransformerEmbedder
 
@@ -42,10 +49,39 @@ def _index(folder: Path) -> int:
     return 0
 
 
+def _show_hit(rank: int, chunk: Chunk, score: float) -> None:
+    location = " > ".join([chunk.source, *chunk.heading_path])
+    preview = " ".join(chunk.text.split())[:120]
+    print(f"{rank}  {score:.2f}  {location}")
+    print(f"   {preview}")
+
+
+def _search(query: str, filters: SearchFilters, k: int) -> int:
+    with connect(config.DATABASE_URL) as conn:
+        embedder = make_embedder()
+        check_schema(conn, embedder.dim)
+        require_chunks(conn)
+        hits = vector_search(conn, embedder.embed_query(query), filters, k)
+    if not hits:
+        print("No results")
+    for rank, (chunk, score) in enumerate(hits, start=1):
+        _show_hit(rank, chunk, score)
+    return 0
+
+
+def _positive(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     # Our own warning already names each skipped file.
     logging.getLogger("pypdf").setLevel(logging.ERROR)
+    # The model is public, so the Hub's advice to log in is noise.
+    os.environ.setdefault("HF_HUB_VERBOSITY", "error")
     parser = argparse.ArgumentParser(prog="marginalia")
     commands = parser.add_subparsers(dest="command", required=True)
     ingest = commands.add_parser("ingest", help="chunk every note in a folder")
@@ -54,15 +90,35 @@ def main(argv: list[str] | None = None) -> int:
     db.add_subparsers(dest="db_command", required=True).add_parser("init", help="create tables")
     index = commands.add_parser("index", help="embed every note in a folder into the database")
     index.add_argument("folder", type=Path)
+    search = commands.add_parser("search", help="find the notes that best match a query")
+    search.add_argument("query")
+    search.add_argument("--mode", choices=["vector"], default="vector")
+    search.add_argument(
+        "--type",
+        dest="doc_types",
+        action="append",
+        choices=typing.get_args(DocType),
+        default=[],
+        help="only this document type; repeat for several",
+    )
+    search.add_argument("--prefix", help="only notes under this folder, like notes/training/")
+    search.add_argument("-k", type=_positive, default=5, help="number of results")
 
     args = parser.parse_args(argv)
     if args.command in ("ingest", "index") and not args.folder.is_dir():
         parser.error(f"{args.folder} is not a folder")
+    if args.command == "search":
+        try:
+            filters = SearchFilters(doc_types=args.doc_types, source_prefix=args.prefix)
+        except ValidationError as e:
+            parser.error(f"--prefix {e.errors()[0]['msg'].removeprefix('Value error, ')}")
     try:
         if args.command == "ingest":
             return _ingest(args.folder)
         if args.command == "db":
             return _db_init()
+        if args.command == "search":
+            return _search(args.query, filters, args.k)
         return _index(args.folder)
     except (DatabaseError, EmbedderError) as e:
         print(f"error: {e}", file=sys.stderr)

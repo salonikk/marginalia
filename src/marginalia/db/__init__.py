@@ -82,3 +82,9 @@ def check_schema(conn: psycopg.Connection, dim: int) -> None:
     if embedding_dim(conn) is None:
         raise DatabaseError("No chunks table. Run `marginalia db init` first.")
     _require_dim(conn, dim)
+
+
+def require_chunks(conn: psycopg.Connection) -> None:
+    """Fail with instructions if nothing has been indexed yet."""
+    if not conn.execute("SELECT EXISTS (SELECT 1 FROM chunks)").fetchone()[0]:
+        raise DatabaseError("No chunks indexed. Run `marginalia index <folder>`.")
