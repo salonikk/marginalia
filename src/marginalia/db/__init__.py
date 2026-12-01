@@ -84,6 +84,12 @@ def check_schema(conn: psycopg.Connection, dim: int) -> None:
     _require_dim(conn, dim)
 
 
+def require_runs(conn: psycopg.Connection) -> None:
+    """Fail with instructions if the agent's run tables are missing, as in a database from M3."""
+    if conn.execute("SELECT to_regclass('runs')").fetchone()[0] is None:
+        raise DatabaseError("No runs table. Run `marginalia db init` to add it.")
+
+
 def require_chunks(conn: psycopg.Connection) -> None:
     """Fail with instructions if nothing has been indexed yet."""
     if not conn.execute("SELECT EXISTS (SELECT 1 FROM chunks)").fetchone()[0]:

@@ -26,7 +26,7 @@ class FakeEmbedder:
 
 
 class FakeLLM:
-    """Returns scripted replies in order and records every call."""
+    """Returns scripted replies in order and records every call. An exception reply is raised."""
 
     def __init__(self, *replies):
         self.replies = list(replies)
@@ -37,6 +37,8 @@ class FakeLLM:
 
         self.calls.append({"system": system, "messages": messages, "schema": schema})
         reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
         if isinstance(reply, LLMResponse):
             return reply
         return LLMResponse(

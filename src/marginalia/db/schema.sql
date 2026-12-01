@@ -22,3 +22,26 @@ ON chunks (doc_type);
 
 CREATE INDEX IF NOT EXISTS chunks_source_prefix
 ON chunks (source text_pattern_ops);
+CREATE TABLE IF NOT EXISTS runs (
+    id BIGSERIAL PRIMARY KEY,
+    question TEXT NOT NULL,
+    engine TEXT NOT NULL DEFAULT 'graph',
+    status TEXT NOT NULL,
+    input_tokens INT NOT NULL,
+    output_tokens INT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS run_steps (
+    run_id BIGINT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+    ordinal INT NOT NULL,
+    name TEXT NOT NULL,
+    input JSONB NOT NULL,
+    output JSONB NOT NULL,
+    input_tokens INT NOT NULL,
+    output_tokens INT NOT NULL,
+    duration_ms INT NOT NULL,
+    error TEXT,
+    PRIMARY KEY (run_id, ordinal)
+);

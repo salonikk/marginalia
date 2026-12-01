@@ -4,11 +4,16 @@ import os
 import sys
 import typing
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
+import psycopg
 from pydantic import ValidationError
 
 from marginalia import config
+from marginalia.agent.harness import run_agent
+from marginalia.agent.state import AgentResult
+from marginalia.agent.trace import save_run
 from marginalia.answer.generate import AskResult, answer_question
 from marginalia.db import (
     SCHEMA_DIM,
@@ -17,6 +22,7 @@ from marginalia.db import (
     connect,
     init_schema,
     require_chunks,
+    require_runs,
 )
 from marginalia.embed import EmbedderError, SentenceTransformerEmbedder
 from marginalia.index import index_folder
@@ -142,6 +148,54 @@ def _ask(question: str, filters: SearchFilters, k: int, verbose: bool) -> int:
     return 0
 
 
+STOPPED = {
+    "step_limit": "The agent stopped at its step limit.",
+    "budget": "The agent stopped at its token budget.",
+    "error": "The agent stopped after an error.",
+}
+
+
+def _show_trace(result: AgentResult) -> None:
+    print()
+    for n, step in enumerate(result.steps, start=1):
+        cost = f"{step.input_tokens} in / {step.output_tokens} out, {step.duration_ms} ms"
+        print(f"{n}. {step.name}: {step.output['summary']}  [{cost}]")
+        if step.error:
+            print(f"   error: {step.error}")
+    print(
+        f"total: {len(result.steps)} steps, {result.input_tokens} in / {result.output_tokens} out"
+    )
+
+
+def _agent(question: str, filters: SearchFilters, trace: bool) -> int:
+    with connect(config.DATABASE_URL) as conn:
+        check_schema(conn, SCHEMA_DIM)
+        require_chunks(conn)
+        require_runs(conn)
+        embedder = make_embedder()
+        check_schema(conn, embedder.dim)
+        llm = make_llm()
+        started_at = datetime.now(UTC)
+        result = run_agent(conn, embedder, llm, question, filters)
+        try:
+            result.run_id = save_run(conn, result, started_at, datetime.now(UTC))
+        except psycopg.Error as e:
+            print(f"warning: the run was not saved: {e}", file=sys.stderr)
+    if result.ask is not None:
+        _show_answer(result.ask, verbose=False)
+    elif result.status == "refused":
+        print("Your notes don't cover this question.")
+    else:
+        print(f"{STOPPED[result.status]} These sources may help:")
+        for chunk in result.fallback_sources:
+            print(f"- {_location(chunk)}")
+    if trace:
+        _show_trace(result)
+    if result.run_id is not None:
+        print(f"\nrun {result.run_id}")
+    return 0
+
+
 def _positive(value: str) -> int:
     n = int(value)
     if n < 1:
@@ -189,11 +243,23 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("--prefix", help="only notes under this folder, like notes/training/")
     ask.add_argument("-k", type=_positive, default=5, help="number of chunks to answer from")
     ask.add_argument("--verbose", action="store_true", help="show attempts, tokens and errors")
+    agent = commands.add_parser("agent", help="answer a question, searching again if needed")
+    agent.add_argument("question")
+    agent.add_argument(
+        "--type",
+        dest="doc_types",
+        action="append",
+        choices=typing.get_args(DocType),
+        default=[],
+        help="only this document type; repeat for several",
+    )
+    agent.add_argument("--prefix", help="only notes under this folder, like notes/training/")
+    agent.add_argument("--trace", action="store_true", help="show every step of the run")
 
     args = parser.parse_args(argv)
     if args.command in ("ingest", "index") and not args.folder.is_dir():
         parser.error(f"{args.folder} is not a folder")
-    if args.command in ("search", "ask"):
+    if args.command in ("search", "ask", "agent"):
         try:
             filters = SearchFilters(doc_types=args.doc_types, source_prefix=args.prefix)
         except ValidationError as e:
@@ -207,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
             return _search(args.query, args.mode, filters, args.k)
         if args.command == "ask":
             return _ask(args.question, filters, args.k, args.verbose)
+        if args.command == "agent":
+            return _agent(args.question, filters, args.trace)
         return _index(args.folder)
     except (DatabaseError, EmbedderError, LLMError) as e:
         print(f"error: {e}", file=sys.stderr)

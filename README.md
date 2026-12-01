@@ -11,6 +11,7 @@ A command-line tool that searches your notes, saved articles and PDFs by meaning
 - **Keyword search.** BM25 is written from scratch (k1 = 1.5, b = 0.75) over a tokenizer that keeps letters and digits, so exact terms like `DHPP` and `2027` are found.
 - **Hybrid search.** The default mode merges keyword and meaning results with Reciprocal Rank Fusion. Each result shows its rank from both methods, such as `[bm25 #1, vec #3]`, so you can see why it surfaced. `--mode bm25` and `--mode vector` run one method alone.
 - **Grounded answers.** `marginalia ask` answers from the top hybrid search results with Claude Haiku. Structured outputs constrain the reply to a Pydantic schema, and validators check that every citation names a retrieved chunk and quotes it word for word. A reply that fails validation goes back to the model with the errors for up to two repairs, then a sources-only fallback, so unverified text is never shown. A repair that gives up by switching to "not found" also falls back. `--verbose` shows each attempt's errors and tokens. A question with no matching notes is answered "not found" without calling the model.
+- **Agent.** `marginalia agent` is a custom harness built as an explicit graph: it searches, asks a router whether to answer, rewrite the query and search again, or refuse, and then answers through the same citation checks. A run is capped at 3 searches, 8 steps, and 20,000 input tokens, failing steps are recorded instead of crashing the run, and every run and step is saved to Postgres. `--trace` shows each step's decision, reason, tokens, and time.
 - **Safe filters.** Filter values are always bound parameters. `LIKE` wildcards are escaped, and absolute paths and `..` segments are rejected.
 - **Tests and CI.** pytest covers ingestion, storage, search and the CLI against a real pgvector database, plus end-to-end tests that index the sample notes, search them in every mode, and run `ask` with a scripted model through repair and fallback. Tests never call the real API. CI runs the same tests plus `ruff`. Locally, the database tests are skipped unless `docker compose up -d` is running.
 
@@ -29,6 +30,7 @@ marginalia search "how do dogs read people" --type pdf
 marginalia search "vaccines" --prefix notes/health/ --mode vector
 export ANTHROPIC_API_KEY=...
 marginalia ask "When is Biscuit's next rabies booster due?" --verbose
+marginalia agent "Is Biscuit a healthy weight for his breed?" --trace
 ```
 
 The first run downloads the embedding model, about 130 MB. Postgres listens on port 5433, so it doesn't collide with a local Postgres on 5432.
@@ -47,14 +49,16 @@ notes folder
   -> ask: top chunks in <chunk> tags -> Claude with the Answer JSON schema
      -> Pydantic validates citations against the retrieved chunks
      -> invalid: errors sent back for up to 2 repairs -> answer or fallback
+  -> agent: search -> router (answer | rewrite | refuse) -> search again or answer
+     -> limits on searches, steps, and tokens -> every step saved to runs and run_steps
 ```
 
 Design decisions and their tradeoffs are in [NOTES.md](NOTES.md).
 
 ## Roadmap
 
-1. **Retrieval evals.** A larger corpus, token-based chunking, and a golden question set scored with recall@k and MRR.
-2. **Agent harness.** A custom loop that can rewrite the query, search again, answer or refuse, with a step limit, a token budget and a trace of every step.
+1. **Tool-use agent.** The same agent as a tool-use loop, where Claude chooses which tools to call, compared with the explicit graph.
+2. **Retrieval evals.** A larger corpus, token-based chunking, and a golden question set scored with recall@k and MRR, comparing `ask` with the agent.
 3. **Answer evals.** Reference answers scored by an LLM judge.
 4. **LangGraph port.** The same agent in LangGraph, compared with the custom harness on the same evals.
 5. **Local models.** An Ollama client compared with Claude on the evals.
