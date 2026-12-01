@@ -1,3 +1,4 @@
+import itertools
 import json
 
 from marginalia.llm import LLMResponse
@@ -24,3 +25,30 @@ def tokens(text: str, input_tokens: int) -> LLMResponse:
     return LLMResponse(
         text=text, model="fake", input_tokens=input_tokens, output_tokens=10, stop_reason="end_turn"
     )
+
+
+_ids = itertools.count(1)
+
+
+def call(name: str, **arguments):
+    """One tool call with a unique id."""
+    from marginalia.llm import ToolCall
+
+    return ToolCall(id=f"toolu_{next(_ids)}", name=name, input=arguments)
+
+
+def tool_calls(*calls, input_tokens: int = 100) -> LLMResponse:
+    """A reply that calls the given tools, in order."""
+    return LLMResponse(
+        text="",
+        model="fake",
+        input_tokens=input_tokens,
+        output_tokens=10,
+        stop_reason="tool_use",
+        tool_calls=list(calls),
+    )
+
+
+def tool_call(name: str, input_tokens: int = 100, **arguments) -> LLMResponse:
+    """A reply that calls one tool."""
+    return tool_calls(call(name, **arguments), input_tokens=input_tokens)

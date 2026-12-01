@@ -32,10 +32,13 @@ class FakeLLM:
         self.replies = list(replies)
         self.calls = []
 
-    def complete(self, system, messages, schema=None, max_tokens=2000):
+    def complete(self, system, messages, schema=None, max_tokens=2000, tools=None):
         from marginalia.llm import LLMResponse
 
-        self.calls.append({"system": system, "messages": messages, "schema": schema})
+        # Copy the list: the caller keeps appending to it after the call.
+        self.calls.append(
+            {"system": system, "messages": list(messages), "schema": schema, "tools": tools}
+        )
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply

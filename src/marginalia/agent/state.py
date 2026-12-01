@@ -14,7 +14,7 @@ MAX_CHUNKS = 10
 Status = Literal["answered", "refused", "step_limit", "budget", "error"]
 
 
-def _same_query(a: str, b: str) -> bool:
+def same_query(a: str, b: str) -> bool:
     return " ".join(a.lower().split()) == " ".join(b.lower().split())
 
 
@@ -32,13 +32,13 @@ class RouteDecision(BaseModel):
             if not self.new_query or not self.new_query.strip():
                 raise ValueError("rewrite needs a new_query")
             tried = (info.context or {}).get("queries", [])
-            if any(_same_query(self.new_query, q) for q in tried):
+            if any(same_query(self.new_query, q) for q in tried):
                 raise ValueError(f"new_query {self.new_query!r} was already tried")
         return self
 
 
 class Step(BaseModel):
-    name: Literal["search", "route", "answer", "refuse"]
+    name: Literal["search", "route", "decide", "answer", "refuse"]  # decide: a tool-use model call
     input: dict
     output: dict  # always has a one-line "summary" for the trace
     input_tokens: int = 0
@@ -74,10 +74,12 @@ class AgentState(BaseModel):
         self.chunks.extend(new)
         return len(new)
 
-    def can_afford_call(self) -> bool:
-        """Whether one more model call fits the token budget, estimated as the largest so far."""
-        largest = max((step.input_tokens for step in self.steps), default=0)
-        return self.input_tokens + largest <= TOKEN_BUDGET
+    def can_afford_call(self, estimate: int | None = None) -> bool:
+        """Whether one more model call fits the token budget. Without an estimate, the next
+        call is assumed to cost as much as the largest so far."""
+        if estimate is None:
+            estimate = max((step.input_tokens for step in self.steps), default=0)
+        return self.input_tokens + estimate <= TOKEN_BUDGET
 
 
 class AgentResult(BaseModel):

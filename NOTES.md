@@ -94,3 +94,20 @@ Each run is limited to 3 searches, 8 steps, and 20,000 input tokens. The longest
 A failing step, such as a database error or a timed-out model call, is recorded in the trace instead of crashing the run. After a failed search the router gets one chance to answer or refuse rather than searching again. Two failures, or a failed answer call, stop the run with the sources found so far. A run that found nothing because the database failed reports an error instead of claiming the notes do not cover the question.
 
 Every run and step is saved to `runs` and `run_steps` in Postgres in one transaction, so a run is never half saved. If saving fails, the answer still prints with a warning. On the 29 sample chunks the router answered after the first search every time, because the first top 5 already contained the answer. Rewrites should matter with the larger corpus in milestone 4, whose eval compares the agent with plain `ask`.
+
+## The same agent as a tool-use loop
+
+`marginalia agent --engine tools` gives Claude three tools, `search`, `answer`, and `refuse`, and lets it decide what to call. Each tool call comes back as a `tool_result` linked by its id, and the loop repeats until Claude calls `answer` or `refuse`. `answer` takes no arguments and runs the same validated answer step as the graph, so Claude decides when to answer but never writes the final answer itself. A reply with no tool call would be unverified text, so it is counted as a failure and Claude is asked once more.
+
+Limits are enforced by telling the model. A fourth search, a repeated query, an empty query, an unknown tool, or a failed search gets back a tool result marked `is_error`, and Claude adjusts. Searches in a turn run before `answer` or `refuse` in the same turn, so the answer sees their chunks. Every tool call also costs a model call, so the tool loop allows 10 steps instead of 8. Each call resends the whole conversation, so the budget estimates the next call as the last one plus its growth, not the largest so far. Replies are sent back exactly as the API returned them, which keeps any thinking blocks attached to their tool calls.
+
+On "Is Biscuit a healthy weight for his breed?" against the sample notes:
+
+| | Graph | Tool-use loop |
+|---|---|---|
+| Model calls before answering | 1 router call | 3 decide calls |
+| Searches | 1 | 3, two of them in parallel in the first turn |
+| Input tokens | 2,348 | 6,664 |
+| Answer | 31 pounds is a bit heavy for a beagle | the same, plus the breed's 20 to 30 pound range |
+
+The tool loop cost about 2.8 times as much and took more steps, but it chose to run searches in parallel and found a second source that made the answer more complete. The graph is cheaper, predictable, and easier to test, and the tool loop covers more ground at a cost that depends on the model's choices. The retrieval eval in milestone 4 measures both on more than one question.
