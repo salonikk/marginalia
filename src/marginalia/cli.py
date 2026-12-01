@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from marginalia import config
 from marginalia.agent.harness import run_agent
 from marginalia.agent.state import AgentResult
+from marginalia.agent.tools import run_tool_agent
 from marginalia.agent.trace import save_run
 from marginalia.answer.generate import AskResult, answer_question
 from marginalia.db import (
@@ -167,7 +168,7 @@ def _show_trace(result: AgentResult) -> None:
     )
 
 
-def _agent(question: str, filters: SearchFilters, trace: bool) -> int:
+def _agent(question: str, filters: SearchFilters, trace: bool, engine: str) -> int:
     with connect(config.DATABASE_URL) as conn:
         check_schema(conn, SCHEMA_DIM)
         require_chunks(conn)
@@ -176,9 +177,10 @@ def _agent(question: str, filters: SearchFilters, trace: bool) -> int:
         check_schema(conn, embedder.dim)
         llm = make_llm()
         started_at = datetime.now(UTC)
-        result = run_agent(conn, embedder, llm, question, filters)
+        run = run_tool_agent if engine == "tools" else run_agent
+        result = run(conn, embedder, llm, question, filters)
         try:
-            result.run_id = save_run(conn, result, started_at, datetime.now(UTC))
+            result.run_id = save_run(conn, result, started_at, datetime.now(UTC), engine)
         except psycopg.Error as e:
             print(f"warning: the run was not saved: {e}", file=sys.stderr)
     if result.ask is not None:
@@ -255,6 +257,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     agent.add_argument("--prefix", help="only notes under this folder, like notes/training/")
     agent.add_argument("--trace", action="store_true", help="show every step of the run")
+    agent.add_argument(
+        "--engine",
+        choices=["graph", "tools"],
+        default="graph",
+        help="graph: code decides the steps; tools: the model calls search, answer, refuse",
+    )
 
     args = parser.parse_args(argv)
     if args.command in ("ingest", "index") and not args.folder.is_dir():
@@ -274,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "ask":
             return _ask(args.question, filters, args.k, args.verbose)
         if args.command == "agent":
-            return _agent(args.question, filters, args.trace)
+            return _agent(args.question, filters, args.trace, args.engine)
         return _index(args.folder)
     except (DatabaseError, EmbedderError, LLMError) as e:
         print(f"error: {e}", file=sys.stderr)

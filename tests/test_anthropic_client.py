@@ -92,6 +92,41 @@ def test_answer_schema_is_sent_in_the_form_the_api_accepts():
     assert "minLength" not in schema["$defs"]["Citation"]["properties"]["quote"]
 
 
+def test_tools_are_sent_and_tool_calls_are_returned():
+    tool_reply = SimpleNamespace(
+        content=[
+            anthropic.types.TextBlock(type="text", text="Searching."),
+            anthropic.types.ToolUseBlock(
+                type="tool_use", id="toolu_1", name="search", input={"query": "leash"}
+            ),
+        ],
+        model="claude-haiku-5-5",
+        usage=SimpleNamespace(input_tokens=500, output_tokens=20),
+        stop_reason="tool_use",
+    )
+    llm, messages = client(tool_reply)
+    tools = [{"name": "search", "input_schema": {"type": "object"}}]
+
+    response = llm.complete("rules", [Message(role="user", content="hi")], tools=tools)
+
+    assert messages.params["tools"] == tools
+    assert response.stop_reason == "tool_use"
+    assert [(c.id, c.name, c.input) for c in response.tool_calls] == [
+        ("toolu_1", "search", {"query": "leash"})
+    ]
+    # The blocks go back as the API sent them, so thinking blocks would survive too.
+    assert response.as_assistant_message().content == [
+        {"type": "text", "text": "Searching."},
+        {"type": "tool_use", "id": "toolu_1", "name": "search", "input": {"query": "leash"}},
+    ]
+
+
+def test_no_tools_key_without_tools():
+    llm, messages = client(REPLY)
+    llm.complete("rules", [Message(role="user", content="hi")])
+    assert "tools" not in messages.params
+
+
 def test_missing_api_key_says_how_to_set_it(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     with pytest.raises(LLMError, match="ANTHROPIC_API_KEY is not set"):

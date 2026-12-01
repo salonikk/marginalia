@@ -66,6 +66,28 @@ def test_trace_prints_each_step_with_its_decision(indexed, monkeypatch, capsys):
     assert "total: 5 steps, 300 in / 60 out" in out
 
 
+def test_tools_engine_runs_the_tool_loop_and_records_its_engine(indexed, monkeypatch, capsys):
+    from agent_helpers import tool_call
+
+    use_llm(monkeypatch, tool_call("search", query="leash"), tool_call("answer"), ANSWER)
+
+    assert cli.main(["agent", "Why does he pull?", "--engine", "tools", "--trace"]) == 0
+
+    out = capsys.readouterr().out
+    assert out.startswith("Stop walking when the leash is tight.")
+    assert '1. decide: search("leash")' in out
+    assert "3. decide: answer()" in out
+    engine = indexed.execute("SELECT engine FROM runs ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert engine == "tools"
+
+
+def test_graph_is_the_default_engine(indexed, monkeypatch, capsys):
+    use_llm(monkeypatch, decision("answer"), ANSWER)
+    assert cli.main(["agent", "Why does he pull?"]) == 0
+    engine = indexed.execute("SELECT engine FROM runs ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert engine == "graph"
+
+
 def test_refusal_says_the_notes_do_not_cover_it(indexed, monkeypatch, capsys):
     use_llm(monkeypatch, decision("refuse"))
 
@@ -100,6 +122,19 @@ def test_database_without_run_tables_says_to_run_db_init(indexed, monkeypatch, c
 
     assert cli.main(["agent", "Why?"]) == 1
     assert "Run `marginalia db init` to add it." in capsys.readouterr().err
+
+
+def test_trace_of_a_budget_stop_shows_the_steps_taken(indexed, monkeypatch, capsys):
+    from agent_helpers import tokens
+
+    use_llm(monkeypatch, tokens(decision("rewrite", "vague", "leash"), 12_000))
+
+    assert cli.main(["agent", "Why does he pull?", "--trace"]) == 0
+
+    out = capsys.readouterr().out
+    assert out.startswith("The agent stopped at its token budget.")
+    assert "2. route: rewrite: vague" in out
+    assert "total: 3 steps, 12000 in / 10 out" in out
 
 
 def test_failed_save_still_prints_the_answer_with_a_warning(indexed, monkeypatch, capsys):

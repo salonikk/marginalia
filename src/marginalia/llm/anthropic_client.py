@@ -3,7 +3,7 @@ import os
 import anthropic
 
 from marginalia import config
-from marginalia.llm import LLMError, LLMResponse, Message
+from marginalia.llm import LLMError, LLMResponse, Message, ToolCall
 
 
 class AnthropicClient:
@@ -20,6 +20,7 @@ class AnthropicClient:
         messages: list[Message],
         schema: dict | None = None,
         max_tokens: int = 2000,
+        tools: list[dict] | None = None,
     ) -> LLMResponse:
         output_config: dict = {"effort": "low"}
         if schema is not None:
@@ -28,14 +29,17 @@ class AnthropicClient:
                 "type": "json_schema",
                 "schema": anthropic.transform_schema(schema),
             }
+        params: dict = {
+            "model": self.model,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": [m.model_dump() for m in messages],
+            "output_config": output_config,
+        }
+        if tools:
+            params["tools"] = tools
         try:
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=max_tokens,
-                system=system,
-                messages=[m.model_dump() for m in messages],
-                output_config=output_config,
-            )
+            response = self.client.messages.create(**params)
         except anthropic.AuthenticationError as e:
             raise LLMError("The Anthropic API rejected ANTHROPIC_API_KEY. Check the key.") from e
         except anthropic.APIStatusError as e:
@@ -53,4 +57,12 @@ class AnthropicClient:
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
             stop_reason=response.stop_reason,
+            tool_calls=[
+                ToolCall(id=block.id, name=block.name, input=block.input)
+                for block in response.content
+                if block.type == "tool_use"
+            ],
+            raw_content=[block.model_dump(exclude_none=True) for block in response.content]
+            if tools
+            else [],
         )
