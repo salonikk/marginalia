@@ -83,17 +83,6 @@ def test_model_not_found_prints_the_answer_without_sources(indexed, monkeypatch,
     assert capsys.readouterr().out.strip() == "The notes don't say."
 
 
-def test_invalid_citation_shows_the_fallback_sources_not_the_answer(indexed, monkeypatch, capsys):
-    use_llm(monkeypatch, answer("Stop if the leash gets tight."))
-
-    assert cli.main(["ask", "What do I do when he pulls?"]) == 0
-
-    out = capsys.readouterr().out
-    assert out.startswith("I couldn't produce a verified answer. These sources may help:\n")
-    assert "- walks.md > Walks > Leash" in out
-    assert "Stop walking" not in out
-
-
 def test_no_matching_notes_answers_not_found_without_a_model(indexed, monkeypatch, capsys):
     def no_llm():
         raise AssertionError("LLM created")
@@ -104,14 +93,27 @@ def test_no_matching_notes_answers_not_found_without_a_model(indexed, monkeypatc
     assert capsys.readouterr().out.strip() == "No notes match this question."
 
 
-def test_verbose_shows_attempts_tokens_and_errors(indexed, monkeypatch, capsys):
-    use_llm(monkeypatch, answer("Stop if the leash gets tight."))
+def test_verbose_shows_each_attempt_with_its_errors_and_tokens(indexed, monkeypatch, capsys):
+    use_llm(monkeypatch, answer("Stop if the leash gets tight."), answer(LEASH_QUOTE))
 
     assert cli.main(["ask", "What do I do?", "--verbose"]) == 0
 
+    out = capsys.readouterr().out.splitlines()
+    i = out.index("attempt 1: 100 in / 20 out")
+    assert out[i + 1].startswith("  citations.0.quote: ")
+    assert out[i + 2 :] == ["attempt 2: 100 in / 20 out, valid", "total: 2 calls, 200 in / 40 out"]
+
+
+def test_answer_that_is_never_fixed_shows_the_fallback(indexed, monkeypatch, capsys):
+    bad = answer("Stop if the leash gets tight.")
+    use_llm(monkeypatch, bad, bad, bad)
+
+    assert cli.main(["ask", "What do I do?"]) == 0
+
     out = capsys.readouterr().out
-    assert "attempts: 1, tokens: 100 in / 20 out" in out
-    assert "invalid: citations.0.quote: " in out
+    assert out.startswith("I couldn't produce a verified answer. These sources may help:\n")
+    assert "- walks.md > Walks > Leash" in out
+    assert "Stop walking" not in out
 
 
 def test_missing_api_key_exits_with_instructions(indexed, monkeypatch, capsys):

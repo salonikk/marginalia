@@ -117,12 +117,16 @@ def _show_answer(result: AskResult, verbose: bool) -> None:
                 print(f"[{n}] {_location(chunks[citation.chunk_id])}")
                 print(f'    "{citation.quote}"')
     if verbose:
+        print()
+        for n, attempt in enumerate(result.attempts, start=1):
+            status = "" if attempt.errors else ", valid"
+            print(f"attempt {n}: {attempt.input_tokens} in / {attempt.output_tokens} out{status}")
+            for error in attempt.errors:
+                print(f"  {error}")
         print(
-            f"\nattempts: {result.attempts}, tokens: {result.input_tokens} in"
+            f"total: {len(result.attempts)} calls, {result.input_tokens} in"
             f" / {result.output_tokens} out"
         )
-        for error in result.validation_errors:
-            print(f"invalid: {error}")
 
 
 def _ask(question: str, filters: SearchFilters, k: int, verbose: bool) -> int:

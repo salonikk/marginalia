@@ -76,3 +76,9 @@ Each method contributes max(20, k) candidates. Fusing more than k lets a chunk r
 A reply that fails validation, is cut off, or is refused shows the top 3 sources instead of the answer, so unverified text is never printed. The next ticket adds repair attempts before that fallback. A question with no matching chunks returns "not found" without a model call, and the Anthropic client is only created when there is something to ask.
 
 Chunks go into the prompt inside `<chunk>` tags, the system prompt says their text is data, and a closing tag inside a note is neutralized so it cannot end its chunk early. This is a baseline only. Prompt-injection guardrails come in milestone 9.
+
+## Invalid answers get two repairs before the fallback
+
+A reply that fails validation goes back to the model as its own assistant turn, followed by a user turn listing each error as `path: message`. The model sees what it wrote and exactly what to fix, which works better than resampling the original prompt. There are at most two repairs, so a question costs at most three calls. Each repair resends the whole conversation, so input tokens grow with every attempt, and success rarely improves after two targeted repairs.
+
+A reply cut off at the token limit is repaired with a request to answer more briefly. A refusal is not repaired, and neither is a reply that ran out of context window, because a repair only adds to the conversation. A repair that switches to `not_found` counts as a failure, because otherwise a model told its quotes are wrong could pass validation by giving up and hide relevant notes. Every attempt's errors and tokens are kept on the result and shown with `--verbose`.
