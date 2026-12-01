@@ -229,6 +229,27 @@ def test_token_totals_are_included_when_the_result_is_dumped():
     assert result.model_dump()["input_tokens"] == 500
 
 
+def test_repair_that_would_exceed_the_token_budget_is_skipped():
+    # 8,000 used + 8,000 estimated for the repair > 12,000.
+    llm = FakeLLM(reply(PARAPHRASED, tokens=8_000), reply(VALID))
+
+    result = answer_question(llm, "When?", CHUNKS, token_budget=12_000)
+
+    assert result.answer is None
+    assert result.out_of_budget
+    assert result.fallback_sources == CHUNKS[:FALLBACK_SOURCES]
+    assert len(llm.calls) == 1
+
+
+def test_repair_within_the_token_budget_goes_ahead():
+    llm = FakeLLM(reply(PARAPHRASED, tokens=5_000), reply(VALID, tokens=6_000))
+
+    result = answer_question(llm, "When?", CHUNKS, token_budget=12_000)
+
+    assert result.answer is not None
+    assert not result.out_of_budget
+
+
 @pytest.mark.parametrize("calls", [1, 2, 3])
 def test_tokens_add_up_across_attempts(calls):
     replies = [reply(PARAPHRASED, tokens=100)] * (calls - 1) + [reply(VALID, tokens=100)]

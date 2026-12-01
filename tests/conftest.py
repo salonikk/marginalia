@@ -17,7 +17,7 @@ def empty_db():
         if os.environ.get("MARGINALIA_REQUIRE_DB"):
             raise
         pytest.skip(str(e))
-    conn.execute("DROP TABLE IF EXISTS chunks")
+    conn.execute("DROP TABLE IF EXISTS chunks, run_steps, runs")
     yield conn
     conn.close()
 

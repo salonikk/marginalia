@@ -1,3 +1,4 @@
+import re
 from html import escape
 
 from marginalia.llm import Message
@@ -14,12 +15,15 @@ chunk: at least 10 characters, with the same capitalization and punctuation.
 and leave citations empty."""
 
 
-def _chunk_block(chunk: Chunk) -> str:
+_CLOSING_TAG = re.compile(r"</(chunk)", re.IGNORECASE)
+
+
+def chunk_block(chunk: Chunk) -> str:
     # A closing tag inside a note would end the chunk early and let its text act as prompt.
-    text = chunk.text.replace("</chunk", "<\\/chunk")
+    text = _CLOSING_TAG.sub(r"<\\/\1", chunk.text)
     return f'<chunk id="{escape(chunk.id)}" source="{escape(chunk.source)}">\n{text}\n</chunk>'
 
 
 def build_messages(question: str, chunks: list[Chunk]) -> list[Message]:
-    notes = "\n\n".join(_chunk_block(chunk) for chunk in chunks)
+    notes = "\n\n".join(chunk_block(chunk) for chunk in chunks)
     return [Message(role="user", content=f"{notes}\n\nQuestion: {question}")]

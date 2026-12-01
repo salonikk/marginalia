@@ -28,6 +28,7 @@ class AskResult(BaseModel):
     answer: Answer | None  # None when the fallback was used
     fallback_sources: list[Chunk]
     attempts: list[Attempt]  # one per model call
+    out_of_budget: bool = False  # True when the token budget stopped the repairs
 
     @computed_field
     @property
@@ -46,7 +47,7 @@ def strip_fence(text: str) -> str:
     return match.group(1) if match else text
 
 
-def _errors(e: ValidationError) -> list[str]:
+def format_errors(e: ValidationError) -> list[str]:
     # Model validator errors have no field path, so they are reported at the root.
     return [
         f"{'.'.join(str(p) for p in err['loc']) or '(root)'}: {err['msg']}" for err in e.errors()
@@ -66,7 +67,7 @@ def check_reply(response: LLMResponse, chunks: list[Chunk]) -> tuple[Answer | No
             strip_fence(response.text), context={"chunks": {c.id: c for c in chunks}}
         )
     except ValidationError as e:
-        return None, _errors(e)
+        return None, format_errors(e)
     return answer, []
 
 
@@ -76,7 +77,12 @@ def can_repair(errors: list[str]) -> bool:
     return not {REFUSED, TOO_LONG, GAVE_UP} & set(errors)
 
 
-def repair_messages(messages: list[Message], reply: str, errors: list[str]) -> list[Message]:
+ANSWER_REPAIR = "Keep the same status and copy quotes exactly from the chunk text."
+
+
+def repair_messages(
+    messages: list[Message], reply: str, errors: list[str], instruction: str = ANSWER_REPAIR
+) -> list[Message]:
     """The conversation so far, the invalid reply, and a request to fix the listed errors."""
     problems = "\n".join(f"- {error}" for error in errors)
     return [
@@ -87,8 +93,7 @@ def repair_messages(messages: list[Message], reply: str, errors: list[str]) -> l
             role="user",
             content=(
                 f"Your reply failed validation:\n{problems}\n"
-                "Keep the same status and copy quotes exactly from the chunk text. "
-                "Reply with corrected JSON only."
+                f"{instruction} Reply with corrected JSON only."
             ),
         ),
     ]
@@ -106,11 +111,15 @@ def _result(
     )
 
 
-def answer_question(llm: LLMClient | None, question: str, chunks: list[Chunk]) -> AskResult:
+def answer_question(
+    llm: LLMClient | None, question: str, chunks: list[Chunk], token_budget: int | None = None
+) -> AskResult:
     """Answers from the retrieved chunks, repairing invalid replies up to MAX_REPAIRS times,
     then falls back to listing the top sources.
 
     With no chunks the answer is "not found" and the model is never called, so llm may be None.
+    With a token_budget, a repair is skipped when it would push input tokens past it,
+    estimating each repair as at least as large as the biggest call so far.
     """
     if not chunks:
         not_found = Answer(status="not_found", answer="No notes match this question.", citations=[])
@@ -119,6 +128,11 @@ def answer_question(llm: LLMClient | None, question: str, chunks: list[Chunk]) -
     messages = build_messages(question, chunks)
     attempts: list[Attempt] = []
     while len(attempts) < 1 + MAX_REPAIRS:
+        if token_budget is not None and attempts:
+            used = sum(a.input_tokens for a in attempts)
+            if used + max(a.input_tokens for a in attempts) > token_budget:
+                result = _result(question, chunks, None, attempts)
+                return result.model_copy(update={"out_of_budget": True})
         model_response = llm.complete(SYSTEM, messages, Answer.model_json_schema())
         result, errors = check_reply(model_response, chunks)
         # A repair that answers not_found escapes the citation check, so it counts as a failure.
